@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Jogo de Pesca</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            background-color: #1a1a1a;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            color: #fff;
+            user-select: none;
+        }
+
+        #game-container {
+            position: relative;
+            width: 800px;
+            height: 600px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+            border-radius: 12px;
+            overflow: hidden;
+        }
+
+        canvas {
+            display: block;
+            background: linear-gradient(to bottom, #87CEEB 0%, #e0f6ff 35%, #0077be 36%, #004466 100%);
+        }
+
+        #ui {
+            position: absolute;
+            top: 15px;
+            left: 20px;
+            font-size: 18px;
+            font-weight: bold;
+            text-shadow: 1px 1px 3px rgba(0,0,0,0.8);
+            pointer-events: none;
+        }
+
+        #controls-hint {
+            position: absolute;
+            bottom: 15px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(0, 0, 0, 0.6);
+            padding: 8px 16px;
+            border-radius: 20px;
+            font-size: 14px;
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <canvas id="gameCanvas" width="800" height="600"></canvas>
+    <div id="ui">
+        <div>Pontos: <span id="score">0</span></div>
+        <div>Peixes Pegos: <span id="fish-count">0</span></div>
+    </div>
+    <div id="controls-hint">
+        Use <b>A / D</b> ou <b>Setas</b> para mover | Aperte <b>ESPAÇO</b> para lançar/recolher o anzol
+    </div>
+</div>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const scoreEl = document.getElementById('score');
+const fishCountEl = document.getElementById('fish-count');
+
+const WATER_LEVEL = 216;
+let score = 0;
+let totalCaught = 0;
+
+const keys = {};
+
+window.addEventListener('keydown', (e) => {
+    if (e.code === 'Space' && !keys['Space']) {
+        handleFishing();
+    }
+    keys[e.code] = true;
+});
+
+window.addEventListener('keyup', (e) => {
+    keys[e.code] = false;
+});
+
+const player = {
+    x: 360,
+    y: WATER_LEVEL - 25,
+    width: 80,
+    height: 30,
+    speed: 4,
+    direction: 1
+};
+
+const hook = {
+    x: player.x + player.width / 2,
+    y: player.y + 10,
+    radius: 6,
+    state: 'IDLE', // IDLE, DROPPING, RETRACTING, CATCHING
+    maxLength: 350,
+    dropSpeed: 4,
+    retractSpeed: 3,
+    caughtFish: null
+};
+
+const fishTypes = [
+    { color: '#ff7f50', size: 14, speed: 2, points: 10, depthMin: 260, depthMax: 400 },
+    { color: '#ffd700', size: 10, speed: 3.5, points: 25, depthMin: 300, depthMax: 500 },
+    { color: '#9370db', size: 22, speed: 1.2, points: 50, depthMin: 400, depthMax: 560 }
+];
+
+let fishes = [];
+
+function createFish() {
+    const type = fishTypes[Math.floor(Math.random() * fishTypes.length)];
+    const direction = Math.random() < 0.5 ? 1 : -1;
+    const x = direction === 1 ? -30 : canvas.width + 30;
+    const y = Math.floor(Math.random() * (type.depthMax - type.depthMin)) + type.depthMin;
+
+    fishes.push({
+        x: x,
+        y: y,
+        type: type,
+        direction: direction,
+        width: type.size * 2,
+        height: type.size
+    });
+}
+
+function handleFishing() {
+    if (hook.state === 'IDLE') {
+        hook.state = 'DROPPING';
+    } else if (hook.state === 'DROPPING') {
+        hook.state = 'RETRACTING';
+    }
+}
+
+function updatePlayer() {
+    if (keys['KeyA'] || keys['ArrowLeft']) {
+        player.x -= player.speed;
+        player.direction = -1;
+    }
+    if (keys['KeyD'] || keys['ArrowRight']) {
+        player.x += player.speed;
+        player.direction = 1;
+    }
+
+    if (player.x < 0) player.x = 0;
+    if (player.x + player.width > canvas.width) player.x = canvas.width - player.width;
+
+    const tipX = player.x + (player.direction === 1 ? player.width - 15 : 15);
+
+    if (hook.state === 'IDLE') {
+        hook.x = tipX;
+        hook.y = player.y + 10;
+    } else {
+        // Mantém a posição X do anzol alinhada com o topo da vara enquanto desce/sobe
+        hook.x = tipX;
+    }
+}
+
+function updateHook() {
+    if (hook.state === 'DROPPING') {
+        hook.y += hook.dropSpeed;
+        if (hook.y >= WATER_LEVEL + hook.maxLength) {
+            hook.state = 'RETRACTING';
+        }
+    } else if (hook.state === 'RETRACTING' || hook.state === 'CATCHING') {
+        const currentSpeed = hook.state === 'CATCHING' ? hook.retractSpeed * 0.75 : hook.retractSpeed;
+        hook.y -= currentSpeed;
+
+        if (hook.caughtFish) {
+            hook.caughtFish.x = hook.x;
+            hook.caughtFish.y = hook.y + 10;
+        }
+
+        if (hook.y <= player.y + 10) {
+            if (hook.caughtFish) {
+                score += hook.caughtFish.type.points;
+                totalCaught++;
+                scoreEl.textContent = score;
+                fishCountEl.textContent = totalCaught;
+
+                const index = fishes.indexOf(hook.caughtFish);
+                if (index > -1) fishes.splice(index, 1);
+
+                hook.caughtFish = null;
+            }
+            hook.state = 'IDLE';
+        }
+    }
+}
+
+function updateFishes() {
+    if (fishes.length < 8 && Math.random() < 0.03) {
+        createFish();
+    }
+
+    fishes.forEach((fish) => {
+        if (fish !== hook.caughtFish) {
+            fish.x += fish.type.speed * fish.direction;
+
+            if (hook.state === 'DROPPING' || hook.state === 'RETRACTING') {
+                const dx = hook.x - fish.x;
+                const dy = hook.y - fish.y;
+                const distance = Math.sqrt(dx * dx + dy * dy);
+
+                if (distance < hook.radius + fish.type.size) {
+                    hook.state = 'CATCHING';
+                    hook.caughtFish = fish;
+                }
+            }
+        }
+    });
+
+    fishes = fishes.filter(fish => {
+        if (fish === hook.caughtFish) return true;
+        if (fish.direction === 1 && fish.x > canvas.width + 50) return false;
+        if (fish.direction === -1 && fish.x < -50) return false;
+        return true;
+    });
+}
+
+function drawBarcoEPersonagem() {
+    ctx.fillStyle = '#8B4513';
+    ctx.beginPath();
+    ctx.moveTo(player.x, player.y);
+    ctx.lineTo(player.x + player.width, player.y);
+    ctx.lineTo(player.x + player.width - 15, player.y + player.height);
+    ctx.lineTo(player.x + 15, player.y + player.height);
+    ctx.closePath();
+    ctx.fill();
+
+    const headX = player.x + (player.direction === 1 ? player.width - 25 : 25);
+    
+    ctx.fillStyle = '#ffdbac';
+    ctx.beginPath();
+    ctx.arc(headX, player.y - 20, 8, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#e6c280';
+    ctx.beginPath();
+    ctx.ellipse(headX, player.y - 24, 14, 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#cc3333';
+    ctx.fillRect(headX - 6, player.y - 12, 12, 12);
+
+    ctx.strokeStyle = '#d4af37';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(headX, player.y - 8);
+    const tipX = player.x + (player.direction === 1 ? player.width - 15 : 15);
+    ctx.lineTo(tipX, player.y + 10);
+    ctx.stroke();
+}
+
+function drawHook() {
+    const tipX = player.x + (player.direction === 1 ? player.width - 15 : 15);
+
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.6)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(tipX, player.y + 10);
+    ctx.lineTo(hook.x, hook.y);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#c0c0c0';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(hook.x - 3, hook.y, 4, 0, Math.PI);
+    ctx.stroke();
+}
+
+function drawFish(fish) {
+    ctx.save();
+    ctx.translate(fish.x, fish.y);
+    if (fish.direction === -1) {
+        ctx.scale(-1, 1);
+    }
+
+    ctx.fillStyle = fish.type.color;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, fish.type.size * 1.2, fish.type.size * 0.7, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(-fish.type.size, 0);
+    ctx.lineTo(-fish.type.size * 1.6, -fish.type.size * 0.5);
+    ctx.lineTo(-fish.type.size * 1.6, fish.type.size * 0.5);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    ctx.arc(fish.type.size * 0.5, -fish.type.size * 0.2, 3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#000';
+    ctx.beginPath();
+    ctx.arc(fish.type.size * 0.6, -fish.type.size * 0.2, 1.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+}
+
+function gameLoop() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    updatePlayer();
+    updateHook();
+    updateFishes();
+
+    fishes.forEach(drawFish);
+    drawBarcoEPersonagem();
+    drawHook();
+
+    requestAnimationFrame(gameLoop);
+}
+
+gameLoop();
+</script>
+
+</body>
+</html>
